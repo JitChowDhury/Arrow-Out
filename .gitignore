@@ -17,6 +17,8 @@
 *.blend1.meta
 
 /[Aa]ssets/Imported Assets/
+/[Aa]ssets/Audio/
+/[Aa]ssets/UI/
 
 # MemoryCaptures can get excessive in size.
 # They also could contain extremely sensitive data
