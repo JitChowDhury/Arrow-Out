@@ -1,0 +1,75 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c7ea8148357b3db4bb870d56e14281e8, type: 3}
+  m_Name: ArrowLevels
+  m_EditorClassIdentifier: 
+  levels:
+  - levelName: Level 1
+    timeLimit: 30
+    arrows:
+    - x: 0
+      y: 0
+      direction: {x: 1, y: 0}
+    - x: 2
+      y: 0
+      direction: {x: 0, y: 1}
+    - x: 3
+      y: 3
+      direction: {x: -1, y: 0}
+    - x: 4
+      y: 1
+      direction: {x: 0, y: -1}
+    - x: 1
+      y: 4
+      direction: {x: 0, y: -1}
+    - x: 0
+      y: 4
+      direction: {x: 1, y: 0}
+  - levelName: Level 2
+    timeLimit: 25
+    arrows:
+    - x: 0
+      y: 1
+      direction: {x: 0, y: 1}
+    - x: 1
+      y: 3
+      direction: {x: 1, y: 0}
+    - x: 2
+      y: 1
+      direction: {x: 0, y: 1}
+    - x: 2
+      y: 4
+      direction: {x: -1, y: 0}
+    - x: 4
+      y: 2
+      direction: {x: 0, y: -1}
+    - x: 4
+      y: 1
+      direction: {x: -1, y: 0}
+  - levelName: Level 3
+    timeLimit: 20
+    arrows:
+    - x: 0
+      y: 1
+      direction: {x: 0, y: 1}
+    - x: 1
+      y: 2
+      direction: {x: 1, y: 0}
+    - x: 3
+      y: 2
+      direction: {x: 0, y: -1}
+    - x: 3
+      y: 1
+      direction: {x: -1, y: 0}
+    - x: 4
+      y: 4
+      direction: {x: -1, y: 0}
