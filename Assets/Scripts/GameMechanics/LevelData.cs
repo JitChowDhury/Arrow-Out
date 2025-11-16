@@ -1,18 +1,16 @@
 using UnityEngine;
 
 [System.Serializable]
+public class ArrowPolyline
+{
+    public Vector2[] points;   // polyline vertices in local space
+}
+
+[System.Serializable]
 public class LevelData
 {
     public string levelName;
     public float timeLimit = 30f;
 
-    [System.Serializable]
-    public struct ArrowData
-    {
-        public int x;
-        public int y;
-        public Vector2Int direction;
-    }
-
-    public ArrowData[] arrows;
+    public ArrowPolyline[] arrows; // list of full polyline arrows
 }
