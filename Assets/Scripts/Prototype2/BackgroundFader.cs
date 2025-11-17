@@ -1,9 +1,6 @@
 using UnityEngine;
 
-/// <summary>
-/// Simple camera background color fader. FadeToColorForLevel uses a small palette.
-/// Attach to Main Camera.
-/// </summary>
+
 public class BackgroundFader : MonoBehaviour
 {
     public float fadeDuration = 0.6f;
@@ -12,7 +9,7 @@ public class BackgroundFader : MonoBehaviour
 
     private Color[] palette = new Color[]
     {
-        new Color(0.98f, 0.98f, 1f), // level 1 - very light
+        new Color(0.98f, 0.98f, 1f),
         new Color(0.94f, 0.97f, 1f),
         new Color(0.93f, 0.97f, 0.94f),
         new Color(0.98f, 0.94f, 0.98f),

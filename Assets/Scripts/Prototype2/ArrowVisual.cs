@@ -16,11 +16,9 @@ public class ArrowVisual : MonoBehaviour
     private LineRenderer headRight;
 
     private EdgeCollider2D edgeCol;
-    private Vector3[] worldPoints; // last initialized world points
+    private Vector3[] worldPoints;
 
-    // =============================================================
-    // MAIN INITIALIZER (CALLED BY BoardGenerator)
-    // =============================================================
+
     public void Initialize(List<Vector3> points)
     {
         if (points == null || points.Count < 2)
@@ -40,9 +38,6 @@ public class ArrowVisual : MonoBehaviour
     }
 
 
-    // =============================================================
-    // AUTO-CREATE ALL RENDERERS
-    // =============================================================
     private void EnsureComponentsExist()
     {
         edgeCol = GetComponent<EdgeCollider2D>();
@@ -74,9 +69,6 @@ public class ArrowVisual : MonoBehaviour
         return lr;
     }
 
-    // =============================================================
-    // SHAFT BUILDER
-    // =============================================================
     private void BuildShaft(Vector3[] pts)
     {
         shaft.positionCount = pts.Length;
@@ -87,9 +79,6 @@ public class ArrowVisual : MonoBehaviour
             shaft.SetPosition(i, pts[i]);
     }
 
-    // =============================================================
-    // ARROW HEAD BUILDER
-    // =============================================================
     private void BuildHead(Vector3[] pts)
     {
         Vector3 end = pts[pts.Length - 1];
@@ -111,9 +100,7 @@ public class ArrowVisual : MonoBehaviour
         headRight.SetPosition(1, rightPoint);
     }
 
-    // =============================================================
-    // COLLIDER BUILDER
-    // =============================================================
+
     private void BuildCollider(Vector3[] pts)
     {
         Vector2[] colliderPoints = new Vector2[pts.Length];
@@ -124,9 +111,6 @@ public class ArrowVisual : MonoBehaviour
         edgeCol.points = colliderPoints;
     }
 
-    // =============================================================
-    // COLLINEAR COMPRESSION
-    // =============================================================
     private List<Vector3> CompressCollinear(List<Vector3> pts)
     {
         if (pts.Count <= 2) return pts.ToList();
@@ -153,14 +137,6 @@ public class ArrowVisual : MonoBehaviour
         return result;
     }
 
-    // =============================================================
-    // PUBLIC HELPERS USED BY MOVEMENT & FEEDBACK
-    // =============================================================
-
-    /// <summary>
-    /// Safely updates a shaft point. If index is >= positionCount, expand the positionCount.
-    /// This prevents "SetPosition index out of bounds" errors.
-    /// </summary>
 
     public Vector3[] GetShaftWorldPositions()
     {
@@ -185,7 +161,6 @@ public class ArrowVisual : MonoBehaviour
     {
         if (shaft == null) return;
 
-        // Resize if needed
         if (index >= shaft.positionCount)
         {
             int newCount = index + 1;
@@ -194,7 +169,6 @@ public class ArrowVisual : MonoBehaviour
 
         shaft.SetPosition(index, pos);
 
-        // If this is the last shaft index, rebuild arrow head to match orientation
         if (shaft.positionCount >= 2 && index == shaft.positionCount - 1)
             RebuildHead();
     }
@@ -233,9 +207,6 @@ public class ArrowVisual : MonoBehaviour
         return null;
     }
 
-    /// <summary>
-    /// Replace entire shaft positions at once (safe helper).
-    /// </summary>
     public void SetShaftPositions(Vector3[] pts)
     {
         shaft.positionCount = pts.Length;

@@ -3,12 +3,10 @@ using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
-/// <summary>
-/// Simple countdown timer that updates a Text and calls LevelManager.OnTimerExpired when 0.
-/// </summary>
+
 public class TimerUI : MonoBehaviour
 {
-    public TMP_Text timerText;      // assign UI Text
+    public TMP_Text timerText;
     private float remaining = 0f;
     private bool running = false;
 

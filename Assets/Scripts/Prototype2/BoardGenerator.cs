@@ -1,17 +1,11 @@
 using System;
-using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
 
-/// <summary>
-/// BoardGenerator: generates a DFS maze, extracts corridor paths and spawns Arrow prefabs automatically at Start.
-/// </summary>
+
 public class BoardGenerator : MonoBehaviour
 {
-    // ============================================================
-    // SINGLETON (required by ArrowController + ArrowMover)
-    // ============================================================
     public static BoardGenerator Instance;
 
     [Header("Grid Settings")]
@@ -26,50 +20,86 @@ public class BoardGenerator : MonoBehaviour
     public int minLongArrowLength = 3;
     public Vector2Int fillerLengthRange = new Vector2Int(2, 3);
 
+    [Header("Solvability / Seed")]
+    [Tooltip("If true use 'seed' to make boards repeatable. Otherwise use time-based random.")]
+    public bool useRandomSeed = true;
+    public int seed = 0;
+    [Tooltip("Maximum attempts to create a solvable level before giving up.")]
+    public int maxAttempts = 80;
+
+    // internal
     private Cell[,] grid;
     private System.Random rng;
-
     private bool[,] occupied;
+
+    private void Awake()
+    {
+        Instance = this;
+    }
 
     private void Start()
     {
-        Instance = this;
-        rng = new System.Random();
-        // LevelManager will call GenerateBoard() - but initializing rng here is still good
+        if (useRandomSeed)
+            rng = new System.Random();
+        else
+            rng = new System.Random(seed);
     }
+    public Vector3 GridToWorldPublic(Vector2Int p) => GridToWorld(p);
 
 
-    // ============================================================
-    // PUBLIC GRID FUNCTION FOR OTHER SCRIPTS
-    // ============================================================
-    public Vector3 GridToWorldPublic(Vector2Int p)
-    {
-        return GridToWorld(p);
-    }
-
-    // ============================================================
-    // MAIN BOARD GENERATION
-    // ============================================================
     public void GenerateBoard()
     {
-        // Defensive — ensure RNG exists even if Start() hasn't run yet
-        if (rng == null) rng = new System.Random();
-
-        // Reset internal state
-        grid = null;
-        occupied = null;
+        // prepare rng (safe)
+        if (rng == null)
+            rng = useRandomSeed ? new System.Random() : new System.Random(seed);
 
         transform.position = Vector3.zero;
-        CreateGrid();
-        GenerateMazeDFS();
-        var corridors = ExtractCorridorPaths();
-        SpawnArrowsFromCorridors(corridors);
-        FillRemainingCellsWithShortArrows();
+
+        int attempt = 0;
+        List<List<Vector2Int>> finalPlan = null;
+
+        while (attempt < maxAttempts)
+        {
+            attempt++;
+
+            CreateGrid();
+            GenerateMazeDFS();
+            var corridors = ExtractCorridorPaths();
+
+            EnsureOccupiedArray();
+            ClearOccupied();
+            var plan = PlanArrowsFromCorridorsAndFillers(corridors);
+
+            if (plan.Count == 0)
+            {
+                continue;
+            }
+            if (HasHeadConflict(plan))
+                continue;
+
+            if (IsSolvableSim(plan))
+            {
+                finalPlan = plan;
+                break;
+            }
+        }
+
+        if (finalPlan == null)
+        {
+            Debug.LogWarning($"BoardGenerator: Failed to generate solvable board after {maxAttempts} attempts. Using last attempt (may be unsolvable).");
+            // fall back to single attempt plan so something appears
+            CreateGrid();
+            GenerateMazeDFS();
+            var corridors = ExtractCorridorPaths();
+            EnsureOccupiedArray();
+            ClearOccupied();
+            finalPlan = PlanArrowsFromCorridorsAndFillers(corridors);
+        }
+
+        InstantiatePlan(finalPlan);
     }
 
-    // ============================================================
-    // GRID + MAZE CLASSES
-    // ============================================================
+
     private class Cell
     {
         public int x, y;
@@ -106,9 +136,6 @@ public class BoardGenerator : MonoBehaviour
         }
     }
 
-    // ============================================================
-    // GRID CREATION + MAZE DFS
-    // ============================================================
     private void CreateGrid()
     {
         grid = new Cell[cols, rows];
@@ -119,15 +146,12 @@ public class BoardGenerator : MonoBehaviour
 
     private void GenerateMazeDFS()
     {
-        // Defensive sanity checks
-        if (grid == null)
-        {
-            Debug.LogError("GenerateMazeDFS called but grid is null. Aborting generation.");
-            return;
-        }
+        if (grid == null) CreateGrid();
+        if (rng == null) rng = useRandomSeed ? new System.Random() : new System.Random(seed);
 
-        // ensure rng present
-        if (rng == null) rng = new System.Random();
+        // reset visited
+        foreach (var c in grid)
+            if (c != null) c.visited = false;
 
         Stack<Cell> stack = new Stack<Cell>();
         Cell start = grid[0, 0];
@@ -138,22 +162,11 @@ public class BoardGenerator : MonoBehaviour
         {
             Cell current = stack.Pop();
             var neighbors = GetUnvisitedNeighbors(current);
-
-            // neighbors should be a non-null list; defensive check
-            if (neighbors == null || neighbors.Count == 0)
-                continue;
+            if (neighbors == null || neighbors.Count == 0) continue;
 
             stack.Push(current);
-
-            // pick a random neighbor – rng guaranteed non-null
-            int idx = rng.Next(0, neighbors.Count);
-            var next = neighbors[idx];
-
-            if (next == null)
-            {
-                // defensive fallback: skip this neighbor if somehow null
-                continue;
-            }
+            var next = neighbors[rng.Next(neighbors.Count)];
+            if (next == null) continue;
 
             var direction = DirectionFromTo(current, next);
             current.walls[direction] = false;
@@ -168,45 +181,75 @@ public class BoardGenerator : MonoBehaviour
     {
         List<Cell> list = new List<Cell>();
         if (c == null) return list;
-
         foreach (var kv in dirOffsets)
         {
             int nx = c.x + kv.Value.x;
             int ny = c.y + kv.Value.y;
             if (nx >= 0 && nx < cols && ny >= 0 && ny < rows)
             {
-                var neighborCell = grid[nx, ny];
-                if (neighborCell != null && !neighborCell.visited)
-                    list.Add(neighborCell);
+                var nc = grid[nx, ny];
+                if (nc != null && !nc.visited) list.Add(nc);
             }
         }
         return list;
     }
+
+    private bool HasHeadConflict(List<List<Vector2Int>> plan)
+    {
+        List<(Vector2Int head, Vector2Int dir)> heads = new List<(Vector2Int, Vector2Int)>();
+
+        foreach (var p in plan)
+        {
+            if (p.Count < 2) continue;
+            Vector2Int head = p[p.Count - 1];
+            Vector2Int prev = p[p.Count - 2];
+            Vector2Int dir = head - prev;
+            heads.Add((head, dir));
+        }
+
+        for (int i = 0; i < heads.Count; i++)
+        {
+            var a = heads[i];
+
+            Vector2Int nextA = a.head + a.dir;
+
+            for (int j = i + 1; j < heads.Count; j++)
+            {
+                var b = heads[j];
+                Vector2Int nextB = b.head + b.dir;
+
+                if (nextA == nextB)
+                    return true;
+
+                if (nextA == b.head && nextB == a.head)
+                    return true;
+
+                if (a.head == nextB && b.head == nextA)
+                    return true;
+            }
+        }
+
+        return false;
+    }
+
 
     private Direction DirectionFromTo(Cell a, Cell b)
     {
         Vector2Int diff = new Vector2Int(b.x - a.x, b.y - a.y);
         foreach (var kv in dirOffsets)
             if (kv.Value == diff) return kv.Key;
-
         throw new Exception("Invalid DirectionFromTo");
     }
 
-    // ============================================================
-    // CORRIDOR EXTRACTION
-    // ============================================================
     private List<List<Vector2Int>> ExtractCorridorPaths()
     {
         Dictionary<Vector2Int, List<Vector2Int>> adj = new Dictionary<Vector2Int, List<Vector2Int>>();
-
         for (int x = 0; x < cols; x++)
-        {
             for (int y = 0; y < rows; y++)
             {
                 Cell c = grid[x, y];
                 Vector2Int key = new Vector2Int(x, y);
                 adj[key] = new List<Vector2Int>();
-
                 foreach (var kv in dirOffsets)
                 {
                     if (!c.walls[kv.Key])
@@ -218,7 +261,6 @@ public class BoardGenerator : MonoBehaviour
                     }
                 }
             }
-        }
 
         HashSet<Vector2Int> visited = new HashSet<Vector2Int>();
         List<List<Vector2Int>> corridors = new List<List<Vector2Int>>();
@@ -242,7 +284,6 @@ public class BoardGenerator : MonoBehaviour
 
                 Vector2Int prev = ep;
                 Vector2Int curr = neighbor;
-
                 while (adj[curr].Count == 2)
                 {
                     Vector2Int next = adj[curr].First(n => n != prev);
@@ -251,14 +292,11 @@ public class BoardGenerator : MonoBehaviour
                         path.Add(next);
                         break;
                     }
-
                     path.Add(next);
                     visited.Add(next);
-
                     prev = curr;
                     curr = next;
                 }
-
                 corridors.Add(path);
             }
         }
@@ -283,154 +321,138 @@ public class BoardGenerator : MonoBehaviour
             {
                 var nextList = adj[curr].Where(n => n != prev).ToList();
                 if (nextList.Count == 0) break;
-
                 Vector2Int next = nextList[0];
                 if (visited.Contains(next) && next != startKey)
                 {
                     path.Add(next);
                     break;
                 }
-
                 path.Add(next);
                 visited.Add(next);
                 prev = curr;
                 curr = next;
             }
-
             corridors.Add(path);
         }
 
         return corridors;
     }
 
-    // ============================================================
-    // SPAWN ARROWS FROM CORRIDORS
-    // ============================================================
-    private void EnsureOccupiedArray()
-    {
-        if (occupied == null ||
-            occupied.GetLength(0) != cols ||
-            occupied.GetLength(1) != rows)
-            occupied = new bool[cols, rows];
-    }
 
-    private void SpawnArrowsFromCorridors(List<List<Vector2Int>> corridors)
+    private List<List<Vector2Int>> PlanArrowsFromCorridorsAndFillers(List<List<Vector2Int>> corridors)
     {
+
         EnsureOccupiedArray();
+        ClearOccupied();
+
+        List<List<Vector2Int>> planned = new List<List<Vector2Int>>();
 
         var sorted = corridors.OrderByDescending(c => c.Count).ToList();
 
         foreach (var corridor in sorted)
         {
-            int index = 0;
-
-            while (index < corridor.Count)
+            int idx = 0;
+            while (idx < corridor.Count)
             {
-                int remaining = corridor.Count - index;
+                int remaining = corridor.Count - idx;
                 int take = remaining;
-
                 if (remaining >= minLongArrowLength + 2)
                     take = rng.Next(minLongArrowLength, remaining + 1);
 
-                var sub = corridor.Skip(index).Take(take).ToList();
+                var sub = corridor.Skip(idx).Take(take).ToList();
 
-                while (sub.Count > 1 && SubpathOverlaps(sub))
+                while (sub.Count > 1 && SubpathOverlapsLocal(sub))
                     sub.RemoveAt(sub.Count - 1);
 
                 if (sub.Count > 1)
                 {
-                    MarkOccupied(sub);
-                    SpawnArrowFromCellPath(sub);
+                    OrientPathTowardNearestEdge(sub);
+
+                    MarkOccupiedLocal(sub);
+
+                    planned.Add(new List<Vector2Int>(sub));
                 }
 
-                index += take;
+                idx += take;
             }
         }
-    }
 
-    private bool SubpathOverlaps(List<Vector2Int> sub)
-    {
-        foreach (var c in sub)
-            if (occupied[c.x, c.y]) return true;
-
-        return false;
-    }
-
-    private void MarkOccupied(List<Vector2Int> sub)
-    {
-        foreach (var c in sub)
-            occupied[c.x, c.y] = true;
-    }
-
-    private void SpawnArrowFromCellPath(List<Vector2Int> path)
-    {
-        var worldPoints = path.Select(p => GridToWorld(p)).ToList();
-
-        var go = Instantiate(arrowPrefab, Vector3.zero, Quaternion.identity, transform);
-
-        // Add ArrowController + initialize cell path
-        var controller = go.AddComponent<ArrowController>();
-        controller.InitializeCellPath(path);
-
-        // Build visuals
-        var av = go.GetComponent<ArrowVisual>();
-        av.Initialize(worldPoints);
-    }
-
-    // ============================================================
-    // CELL → WORLD POSITION
-    // ============================================================
-    private Vector3 GridToWorld(Vector2Int p)
-    {
-        float totalWidth = (cols - 1) * cellSize;
-        float totalHeight = (rows - 1) * cellSize;
-
-        float offsetX = -totalWidth * 0.5f;
-        float offsetY = -totalHeight * 0.5f;
-
-        return new Vector3(offsetX + p.x * cellSize, offsetY + p.y * cellSize, 0f);
-    }
-
-    // ============================================================
-    // FILL REMAINING CELLS WITH SMALL ARROWS
-    // ============================================================
-    private void FillRemainingCellsWithShortArrows()
-    {
-        EnsureOccupiedArray();
-
-        List<Vector2Int> free = new List<Vector2Int>();
-
+        List<Vector2Int> freeCells = new List<Vector2Int>();
         for (int x = 0; x < cols; x++)
             for (int y = 0; y < rows; y++)
-                if (!occupied[x, y]) free.Add(new Vector2Int(x, y));
+                if (!occupied[x, y]) freeCells.Add(new Vector2Int(x, y));
 
-        free = free.OrderBy(_ => rng.Next()).ToList();
 
-        foreach (var cell in free)
+        freeCells = freeCells.OrderBy(_ => rng.Next()).ToList();
+
+        foreach (var cell in freeCells)
         {
             if (occupied[cell.x, cell.y]) continue;
 
             int targetLen = rng.Next(fillerLengthRange.x, fillerLengthRange.y + 1);
-
-            var built = TryBuildShortPath(cell, targetLen);
-
+            var built = TryBuildShortPathSmart(cell, targetLen);
             if (built != null && built.Count > 1)
             {
-                MarkOccupied(built);
-                SpawnArrowFromCellPath(built);
+
+                OrientPathTowardNearestEdge(built);
+                MarkOccupiedLocal(built);
+                planned.Add(built);
             }
             else
             {
+
                 occupied[cell.x, cell.y] = true;
             }
         }
+
+        return planned;
     }
 
-    private List<Vector2Int> TryBuildShortPath(Vector2Int start, int targetLen)
+    private void MarkOccupiedLocal(List<Vector2Int> sub)
+    {
+        foreach (var c in sub) occupied[c.x, c.y] = true;
+    }
+
+    private bool SubpathOverlapsLocal(List<Vector2Int> sub)
+    {
+        foreach (var c in sub)
+            if (occupied[c.x, c.y]) return true;
+        return false;
+    }
+
+    private void OrientPathTowardNearestEdge(List<Vector2Int> path)
+    {
+        if (path == null || path.Count < 2) return;
+
+        Vector2Int a = path[0];
+        Vector2Int b = path[path.Count - 1];
+        int da = DistanceToEdge(a);
+        int db = DistanceToEdge(b);
+
+        if (da == db)
+        {
+            Vector2Int dirA = path[1] - path[0];
+            Vector2Int dirB = path[path.Count - 1] - path[path.Count - 2];
+
+            if (dirB.sqrMagnitude >= dirA.sqrMagnitude)
+                return;
+            else
+                path.Reverse();
+        }
+
+    }
+
+    private int DistanceToEdge(Vector2Int p)
+    {
+        int dx = Math.Min(p.x, cols - 1 - p.x);
+        int dy = Math.Min(p.y, rows - 1 - p.y);
+        return Math.Min(dx, dy);
+    }
+
+    private List<Vector2Int> TryBuildShortPathSmart(Vector2Int start, int targetLen)
     {
         List<Vector2Int> path = new List<Vector2Int>() { start };
         Vector2Int cur = start;
-
         for (int i = 1; i < targetLen; i++)
         {
             var neighbors = dirOffsets
@@ -441,28 +463,187 @@ public class BoardGenerator : MonoBehaviour
 
             if (neighbors.Count == 0) break;
 
-            Vector2Int chosen;
+            neighbors = neighbors.OrderBy(n => DistanceToEdge(n)).ToList();
 
-            if (path.Count >= 2)
-            {
-                Vector2Int prev = path[path.Count - 2];
-                Vector2Int forward = cur - prev;
-
-                var straight = neighbors.FirstOrDefault(n => n - cur == forward);
-                if (straight != default(Vector2Int))
-                    chosen = straight;
-                else
-                    chosen = neighbors[rng.Next(neighbors.Count)];
-            }
-            else
-            {
-                chosen = neighbors[rng.Next(neighbors.Count)];
-            }
+            Vector2Int chosen = neighbors[0];
+            if (neighbors.Count > 1 && rng.NextDouble() < 0.25)
+                chosen = neighbors[rng.Next(Math.Min(2, neighbors.Count))];
 
             path.Add(chosen);
             cur = chosen;
         }
+        return path;
+    }
 
+
+    private class ArrowSim
+    {
+        public List<Vector2Int> cells;
+        public Vector2Int HeadDir => (cells.Count >= 2) ? (cells[cells.Count - 1] - cells[cells.Count - 2]) : Vector2Int.zero;
+    }
+
+    private bool IsSolvableSim(List<List<Vector2Int>> planned)
+    {
+        List<ArrowSim> sims = planned.Select(p => new ArrowSim { cells = new List<Vector2Int>(p) }).ToList();
+
+        HashSet<Vector2Int> occ = new HashSet<Vector2Int>();
+        HashSet<Vector2Int> heads = new HashSet<Vector2Int>();
+
+        foreach (var s in sims)
+        {
+            foreach (var c in s.cells)
+                occ.Add(c);
+
+            heads.Add(s.cells.Last());
+        }
+
+        bool progress = true;
+        int safety = sims.Count * 5 + 20;
+
+        while (progress && sims.Count > 0 && safety-- > 0)
+        {
+            progress = false;
+            heads.Clear();
+
+            foreach (var s in sims)
+                heads.Add(s.cells.Last());
+
+            for (int i = sims.Count - 1; i >= 0; i--)
+            {
+                var s = sims[i];
+                Vector2Int head = s.cells.Last();
+                Vector2Int next = head + s.HeadDir;
+
+                if (!IsInsideGrid(next))
+                {
+                    foreach (var c in s.cells) occ.Remove(c);
+                    sims.RemoveAt(i);
+                    progress = true;
+                    continue;
+                }
+
+                if (heads.Contains(next))
+                    continue;
+
+                if (occ.Contains(next))
+                    continue;
+
+                foreach (var c in s.cells) occ.Remove(c);
+                sims.RemoveAt(i);
+                progress = true;
+            }
+        }
+
+        return sims.Count == 0;
+    }
+
+
+    private bool IsInsideGrid(Vector2Int p)
+    {
+        return p.x >= 0 && p.x < cols && p.y >= 0 && p.y < rows;
+    }
+
+
+    private void InstantiatePlan(List<List<Vector2Int>> plan)
+    {
+
+        for (int i = transform.childCount - 1; i >= 0; i--)
+            DestroyImmediate(transform.GetChild(i).gameObject);
+        EnsureOccupiedArray();
+        ClearOccupied();
+
+        foreach (var path in plan)
+        {
+
+            MarkOccupiedLocal(path);
+
+
+            var world = path.Select(p => GridToWorld(p)).ToList();
+
+            var go = Instantiate(arrowPrefab, Vector3.zero, Quaternion.identity, transform);
+
+
+            var controller = go.AddComponent<ArrowController>();
+            controller.InitializeCellPath(path);
+
+            var av = go.GetComponent<ArrowVisual>();
+            if (av == null)
+            {
+                Debug.LogError("Arrow prefab missing ArrowVisual.");
+                Destroy(go);
+                continue;
+            }
+            av.Initialize(world);
+        }
+    }
+
+
+    private void EnsureOccupiedArray()
+    {
+        if (occupied == null || occupied.GetLength(0) != cols || occupied.GetLength(1) != rows)
+            occupied = new bool[cols, rows];
+    }
+
+    private void ClearOccupied()
+    {
+        for (int x = 0; x < cols; x++)
+            for (int y = 0; y < rows; y++)
+                occupied[x, y] = false;
+    }
+
+
+    private bool SubpathOverlaps(List<Vector2Int> sub)
+    {
+        foreach (var c in sub)
+            if (occupied[c.x, c.y]) return true;
+        return false;
+    }
+
+    private void MarkOccupied(List<Vector2Int> sub)
+    {
+        foreach (var c in sub)
+            occupied[c.x, c.y] = true;
+    }
+
+
+    private void SpawnArrowFromCellPath(List<Vector2Int> path)
+    {
+        var worldPoints = path.Select(p => GridToWorld(p)).ToList();
+
+        var go = Instantiate(arrowPrefab, Vector3.zero, Quaternion.identity, transform);
+        var controller = go.AddComponent<ArrowController>();
+        controller.InitializeCellPath(path);
+
+        var av = go.GetComponent<ArrowVisual>();
+        av.Initialize(worldPoints);
+    }
+
+    private Vector3 GridToWorld(Vector2Int p)
+    {
+        float totalWidth = (cols - 1) * cellSize;
+        float totalHeight = (rows - 1) * cellSize;
+        float offsetX = -totalWidth * 0.5f;
+        float offsetY = -totalHeight * 0.5f;
+        return new Vector3(offsetX + p.x * cellSize, offsetY + p.y * cellSize, 0f);
+    }
+
+
+    private List<Vector2Int> TryBuildShortPath(Vector2Int start, int targetLen)
+    {
+        List<Vector2Int> path = new List<Vector2Int>() { start };
+        Vector2Int cur = start;
+        for (int i = 1; i < targetLen; i++)
+        {
+            var neighbors = dirOffsets
+                .Select(kv => new Vector2Int(cur.x + kv.Value.x, cur.y + kv.Value.y))
+                .Where(p => p.x >= 0 && p.x < cols && p.y >= 0 && p.y < rows)
+                .Where(p => !occupied[p.x, p.y] && !path.Contains(p))
+                .ToList();
+            if (neighbors.Count == 0) break;
+            Vector2Int chosen = neighbors[rng.Next(neighbors.Count)];
+            path.Add(chosen);
+            cur = chosen;
+        }
         return path;
     }
 }

@@ -4,128 +4,125 @@ using UnityEngine;
 
 public class ArrowMover : MonoBehaviour
 {
-    private ArrowController controller;
-    private ArrowVisual visual;
+    ArrowController c;
+    ArrowVisual v;
 
-    private bool isMoving = false;
+    bool moving = false;
 
-    private float moveDuration = 0.12f;
-    private float fadeDuration = 0.25f;
+    float moveDuration = 0.12f;
+    float fadeDuration = 0.25f;
 
     void Awake()
     {
-        controller = GetComponent<ArrowController>();
-        visual = GetComponent<ArrowVisual>();
+        c = GetComponent<ArrowController>();
+        v = GetComponent<ArrowVisual>();
+    }
+
+    bool InGrid(Vector2Int p)
+    {
+        return p.x >= 0 && p.x < c.gridCols && p.y >= 0 && p.y < c.gridRows;
+    }
+
+    bool AllOutside(List<Vector2Int> cells)
+    {
+        foreach (var p in cells)
+            if (InGrid(p))
+                return false;
+        return true;
     }
 
     public void StartMoving()
     {
-        if (!isMoving)
-            StartCoroutine(MoveSnake());
+        if (!moving) StartCoroutine(Move());
     }
 
-    private IEnumerator MoveSnake()
+    IEnumerator Move()
     {
-        isMoving = true;
+        moving = true;
 
-        List<Vector2Int> cells = controller.cellPath;
-        Vector2Int dir = controller.headDir;
+        List<Vector2Int> cells = c.cellPath;
+        Vector2Int dir = c.headDir;
 
-        while (IsInsideGrid(cells[cells.Count - 1]))
+        while (InGrid(cells[cells.Count - 1]))
+            yield return MoveOneStep(cells, dir);
+
+        while (!AllOutside(cells))
+            yield return MoveOneStep(cells, dir);
+
+        yield return FadeOut();
+
+        ArrowRegistry.UnregisterBody(cells);
+        ArrowRegistry.UnregisterHead(cells[cells.Count - 1]);
+
+        LevelManager.Instance?.OnArrowCleared();
+        Destroy(gameObject, 0.01f);
+
+    }
+
+    IEnumerator MoveOneStep(List<Vector2Int> cells, Vector2Int dir)
+    {
+        Vector2Int oldHead = cells[cells.Count - 1];
+        Vector2Int oldTail = cells[0];
+
+        ArrowRegistry.UnregisterBody(oldTail);
+        ArrowRegistry.UnregisterHead(oldHead);
+
+        for (int i = 0; i < cells.Count - 1; i++)
+            cells[i] = cells[i + 1];
+
+        cells[cells.Count - 1] += dir;
+        Vector2Int newHead = cells[cells.Count - 1];
+
+        if (InGrid(newHead))
         {
-            // 1. SHIFT GRID CELLS
-            Vector2Int oldTail = cells[0];
-            ArrowRegistry.UnregisterArrowCells(new List<Vector2Int>() { oldTail });
+            ArrowRegistry.RegisterBody(newHead);
+            ArrowRegistry.RegisterHead(newHead);
+        }
 
-            for (int i = 0; i < cells.Count - 1; i++)
-                cells[i] = cells[i + 1];
+        Vector3[] start = v.GetShaftWorldPositions();
+        Vector3[] target = new Vector3[cells.Count];
 
-            cells[cells.Count - 1] += dir;
-            Vector2Int newHead = cells[cells.Count - 1];
+        for (int i = 0; i < cells.Count; i++)
+            target[i] = BoardGenerator.Instance.GridToWorldPublic(cells[i]);
 
-            ArrowRegistry.RegisterArrowCells(new List<Vector2Int>() { newHead });
+        float t = 0;
+        while (t < 1)
+        {
+            t += Time.deltaTime / moveDuration;
+            float tt = Mathf.Clamp01(t);
 
-            // 2. COMPUTE TARGET WORLD POSITIONS
-            Vector3[] target = new Vector3[cells.Count];
-            for (int i = 0; i < cells.Count; i++)
-                target[i] = BoardGenerator.Instance.GridToWorldPublic(cells[i]);
+            Vector3[] frame = new Vector3[target.Length];
+            for (int i = 0; i < target.Length; i++)
+                frame[i] = Vector3.Lerp(start[i], target[i], tt);
 
-            // 3. GET CURRENT SHAFT POSITIONS
-            Vector3[] current = visual.GetShaftWorldPositions();
-
-            if (current.Length != target.Length)
-            {
-                // FORCE MATCHING LENGTH
-                current = new Vector3[target.Length];
-                for (int i = 0; i < current.Length; i++)
-                    current[i] = target[i];
-
-                visual.SetShaftPositions(current);
-            }
-
-            // 4. LERP MOTION
-            float t = 0f;
-            while (t < 1f)
-            {
-                t += Time.deltaTime / moveDuration;
-                float tt = Mathf.Clamp01(t);
-
-                Vector3[] frame = new Vector3[target.Length];
-                for (int i = 0; i < target.Length; i++)
-                    frame[i] = Vector3.Lerp(current[i], target[i], tt);
-
-                visual.SetShaftPositions(frame);
-
-                yield return null;
-            }
-
+            v.SetShaftPositions(frame);
             yield return null;
         }
-
-        yield return StartCoroutine(FadeAndDestroy());
-        isMoving = false;
     }
 
-
-    private bool IsInsideGrid(Vector2Int c)
+    IEnumerator FadeOut()
     {
-        return c.x >= 0 && c.x < controller.gridCols && c.y >= 0 && c.y < controller.gridRows;
-    }
+        var rends = v.GetAllRenderers();
+        List<Color> baseColors = new List<Color>();
 
-    private IEnumerator FadeAndDestroy()
-    {
-        float t = 0f;
-        var renderers = visual.GetAllRenderers();
+        foreach (var lr in rends)
+            baseColors.Add(lr.startColor);
 
-        List<Color> startColors = new List<Color>();
-        foreach (var lr in renderers)
-        {
-            startColors.Add(lr.startColor);
-        }
-
+        float t = 0;
         while (t < fadeDuration)
         {
             t += Time.deltaTime;
-            float a = Mathf.Clamp01(1f - (t / fadeDuration));
-            for (int i = 0; i < renderers.Count; i++)
+            float a = 1f - (t / fadeDuration);
+
+            for (int i = 0; i < rends.Count; i++)
             {
-                var lr = renderers[i];
-                Color sc = startColors[i];
-                sc.a = a;
-                lr.startColor = sc;
-                lr.endColor = sc;
+                Color c = baseColors[i];
+                c.a = a;
+                rends[i].startColor = c;
+                rends[i].endColor = c;
             }
+
             yield return null;
         }
-
-        // Unregister any remaining cells for this arrow
-        ArrowRegistry.UnregisterArrowCells(new System.Collections.Generic.List<Vector2Int>(controller.cellPath));
-
-        // Tell LevelManager one arrow cleared
-        if (LevelManager.Instance != null)
-            LevelManager.Instance.OnArrowCleared();
-
-        Destroy(gameObject);
     }
-
 }

@@ -10,21 +10,29 @@ using TMPro;
 public class UIController : MonoBehaviour
 {
     [Header("UI References")]
-    public GameObject winPanel;      // assign Win panel (deactivated by default)
-    public GameObject losePanel;     // assign Lose panel
-    public TMP_Text remainingText;       // "Remaining: X"
-    public Button restartButton;     // restart button inside lose or win
-    public Button nextLevelButton;   // next level button inside win
+    public GameObject winPanel;
+    public GameObject losePanel;
+    public TMP_Text remainingText;
+    public Button restartButton;
+    public Button nextLevelButton;
 
     private void Start()
     {
         HideAll();
 
         if (restartButton != null)
-            restartButton.onClick.AddListener(() => { LevelManager.Instance.RestartLevel(); });
+            restartButton.onClick.AddListener(() =>
+            {
+                SoundManager.Instance.Play(SoundManager.Instance.clickButton);
+                LevelManager.Instance.RestartLevel();
+            });
 
         if (nextLevelButton != null)
-            nextLevelButton.onClick.AddListener(() => { LevelManager.Instance.NextLevel(); });
+            nextLevelButton.onClick.AddListener(() =>
+            {
+                SoundManager.Instance.Play(SoundManager.Instance.clickButton);
+                LevelManager.Instance.NextLevel();
+            });
     }
 
     public void HideAll()
